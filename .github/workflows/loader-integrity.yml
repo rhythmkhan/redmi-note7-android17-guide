@@ -1,13 +1,14 @@
 name: Loader integrity
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_dispatch:
 permissions:
   contents: read
-  statuses: write
+
 jobs:
   inspect:
+    name: Trusted loader scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -76,16 +77,10 @@ jobs:
           import tempfile,base64,urllib.request
           event=json.load(open(os.environ['GITHUB_EVENT_PATH']))
           pr=event.get('pull_request')
-          sha=pr['head']['sha'] if pr else os.environ['GITHUB_SHA']
+          sha=os.environ['GITHUB_SHA']
           assert re.fullmatch('[0-9a-f]{40}',sha)
           repo=os.environ['GITHUB_REPOSITORY']
           token=os.environ.pop('GH_TOKEN')
-          def status(state,msg):
-           if not pr:return
-           data={'state':state,'context':'Loader integrity / reviewed tree','description':msg,'target_url':'https://github.com/'+repo+'/actions/runs/'+os.environ['GITHUB_RUN_ID']}
-           request=urllib.request.Request('https://api.github.com/repos/'+repo+'/statuses/'+sha,data=json.dumps(data).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
-           with urllib.request.urlopen(request,timeout=15) as resp:assert resp.status==201
-          status('pending','Inspecting source files')
           try:
            with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
@@ -93,7 +88,7 @@ jobs:
             # Credentials are only passed to the single GitHub fetch. No checkout, submodules or dependency execution.
             headers='AUTHORIZATION: basic '+base64.b64encode(('x-access-token:'+token).encode()).decode()
             env=dict(os.environ,GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='http.https://github.com/.extraheader',GIT_CONFIG_VALUE_0=headers,GIT_TERMINAL_PROMPT='0')
-            ref='refs/pull/'+str(int(event['number']))+'/head' if pr else sha
+            ref='refs/pull/'+str(int(event['number']))+'/merge' if pr else sha
             args=['git','fetch','--quiet','--no-tags','--no-recurse-submodules','--depth=1','https://github.com/'+repo+'.git',ref]
             if pr:args.append(pr['base']['sha'])
             sp.run(args,env=env,check=True,stderr=sp.DEVNULL)
@@ -105,7 +100,5 @@ jobs:
             for path,why in hits[:30]:print('Finding',json.dumps(path),why)
             if hits:raise RuntimeError('Source rejected')
           except Exception:
-           status('failure','Blocked or incomplete scan. See run log.')
            raise
-          status('success','No matching loader indicators in reviewed tree')
           PY
